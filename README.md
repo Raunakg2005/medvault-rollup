@@ -1,5 +1,6 @@
 # MedVault Rollup
 
+[![Built on QoreChain](https://build.qorechain.io/badge/medvault-rollup.svg)](https://build.qorechain.io/p/medvault-rollup)
 [![CI](https://github.com/Raunakg2005/medvault-rollup/actions/workflows/ci.yml/badge.svg)](https://github.com/Raunakg2005/medvault-rollup/actions/workflows/ci.yml)
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-GitHub%20Pages-10b981)](https://raunakg2005.github.io/medvault-rollup/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-38bdf8.svg)](./LICENSE)
