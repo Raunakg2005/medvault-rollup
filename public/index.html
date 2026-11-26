@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MedVault Rollup — Post-Quantum Clinical Trial Rollup</title>
+  <style>
+    :root {
+      --bg: #080d18;
+      --card: #0f172a;
+      --border: #1e293b;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --green: #10b981;
+      --blue: #38bdf8;
+      --amber: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 28px 20px;
+    }
+    .wrap { max-width: 1080px; margin: 0 auto; }
+    header {
+      display: flex; justify-content: space-between; align-items: center;
+      flex-wrap: wrap; gap: 16px; margin-bottom: 24px;
+    }
+    .badge {
+      display: inline-block; padding: 4px 12px; border-radius: 999px;
+      background: rgba(16, 185, 129, 0.14); color: var(--green);
+      border: 1px solid rgba(16, 185, 129, 0.4); font-size: 12px; font-weight: 700;
+    }
+    h1 { margin: 8px 0 4px; font-size: 28px; color: #fff; }
+    .sub { color: var(--muted); font-size: 14px; }
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+    button {
+      background: var(--green); color: #080d18; border: none; border-radius: 10px;
+      padding: 10px 18px; font-weight: 700; cursor: pointer; font-size: 14px;
+    }
+    button.secondary {
+      background: #1e293b; color: var(--text); border: 1px solid #334155;
+    }
+    .grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 14px; margin-bottom: 20px;
+    }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 14px; padding: 18px;
+    }
+    .lbl { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.7px; }
+    .val { font-size: 22px; font-weight: 700; margin-top: 6px; color: #fff; }
+    pre {
+      background: #060a12; border: 1px solid var(--border); border-radius: 12px;
+      padding: 16px; overflow-x: auto; font-size: 12.5px; color: #7dd3fc; line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <span class="badge">QORECHAIN TESTNET • PROTOCOL BUILDERS</span>
+        <h1>MedVault Rollup Console</h1>
+        <div class="sub">ML-KEM-1024 Clinical Confidentiality • ML-DSA-87 Anchored Batches • SHAKE-256 Grant Withdrawals</div>
+      </div>
+      <div class="actions">
+        <button class="secondary" onclick="loadTestnet()">Refresh Testnet</button>
+        <button onclick="runDemo()">Seal &amp; Settle Demo Batch</button>
+      </div>
+    </header>
+
+    <div class="grid">
+      <div class="card"><div class="lbl">Testnet Height</div><div class="val" id="height">—</div></div>
+      <div class="card"><div class="lbl">Rollup ID</div><div class="val" id="rollupId">medvault-rollup</div></div>
+      <div class="card"><div class="lbl">Current Epoch</div><div class="val" id="epoch">—</div></div>
+      <div class="card"><div class="lbl">ML-DSA-87 Status</div><div class="val" id="sigStatus">Ready</div></div>
+    </div>
+
+    <div class="card">
+      <div class="lbl" style="margin-bottom:10px;">Live Batch &amp; Verification Output</div>
+      <pre id="output">Click "Seal &amp; Settle Demo Batch" to run ML-KEM-1024 sealing, epoch key rotation, ML-DSA-87 batch signing, and SHAKE-256 withdrawal proof verification.</pre>
+    </div>
+  </div>
+
+  <script>
+    async function loadTestnet() {
+      const res = await fetch('/api/testnet');
+      const data = await res.json();
+      document.getElementById('height').textContent = data.latestHeight ?? 'Offline';
+      document.getElementById('rollupId').textContent = data.rollupId ?? 'medvault-rollup';
+    }
+
+    async function runDemo() {
+      document.getElementById('sigStatus').textContent = 'Running...';
+      const res = await fetch('/api/demo', { method: 'POST' });
+      const data = await res.json();
+      if (data.ok) {
+        document.getElementById('epoch').textContent = 'Epoch #' + data.rotationEpoch;
+        document.getElementById('sigStatus').textContent = data.verification.valid ? 'VERIFIED' : 'FAILED';
+      }
+      document.getElementById('output').textContent = JSON.stringify(data, null, 2);
+    }
+
+    loadTestnet();
+  </script>
+</body>
+</html>
