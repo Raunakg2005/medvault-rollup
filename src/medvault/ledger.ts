@@ -1,10 +1,12 @@
 import {
   anchorSignBytesV2,
+  base64ToBytes,
   binaryMerkleRoot,
   bytesToBase64,
   bytesToHex,
   generatePqcKeypair,
   hexToBytes,
+  isValidRollupId,
   pqcSign,
   pqcVerify,
   qorehash,
@@ -13,6 +15,7 @@ import {
   withdrawalsTree,
   type PqcKeypair,
 } from "@qorechain/rdk";
+import { parseBatchHeader } from "@qorechain/qoreseal";
 import type {
   BatchVerificationReport,
   ClinicalCheckpoint,
@@ -20,9 +23,17 @@ import type {
   MedVaultBatchArtifact,
   SerializedWithdrawalProof,
 } from "./types.js";
-import type { MedVaultConfidentialStore } from "./vault.js";
+import { validateCheckpoint, type MedVaultConfidentialStore } from "./vault.js";
 
 const encoder = new TextEncoder();
+
+function isHex32(value: string): boolean {
+  try {
+    return hexToBytes(value).length === 32;
+  } catch {
+    return false;
+  }
+}
 
 export function computeStateRoot(
   prevStateRoot: string,
@@ -66,12 +77,19 @@ export class MedVaultLedger {
     rollupId?: string;
     sequencerKeys?: PqcKeypair;
   }) {
-    this.chainId = opts?.chainId ?? "qorechain-diana";
-    this.rollupId = opts?.rollupId ?? "medvault-rollup";
+    const chainId = opts?.chainId ?? "qorechain-diana";
+    const rollupId = opts?.rollupId ?? "medvault-rollup";
+    if (!chainId.trim()) throw new Error("chainId must be non-empty");
+    if (!isValidRollupId(rollupId)) {
+      throw new Error(`Invalid QoreChain rollupId: "${rollupId}"`);
+    }
+    this.chainId = chainId;
+    this.rollupId = rollupId;
     this.sequencerKeys = opts?.sequencerKeys ?? generatePqcKeypair();
   }
 
   depositGrant(recipient: string, amountUqor: bigint): bigint {
+    if (!recipient.trim()) throw new Error("Recipient address must be non-empty");
     if (amountUqor <= 0n) throw new Error("Deposit amount must be positive");
     const next = (this.balances.get(recipient) ?? 0n) + amountUqor;
     this.balances.set(recipient, next);
@@ -83,10 +101,14 @@ export class MedVaultLedger {
   }
 
   queueCheckpoint(cp: ClinicalCheckpoint): void {
+    validateCheckpoint(cp);
     this.pendingCheckpoints.push(cp);
   }
 
   queueGrantWithdrawal(withdrawal: GrantWithdrawal): void {
+    if (!withdrawal.recipient.trim()) {
+      throw new Error("Withdrawal recipient must be non-empty");
+    }
     const amt = BigInt(withdrawal.amount);
     const current = this.balanceOf(withdrawal.recipient);
     if (amt <= 0n) throw new Error("Withdrawal amount must be positive");
@@ -114,7 +136,7 @@ export class MedVaultLedger {
 
     const stateRoot = computeStateRoot(this.prevStateRoot, checkpoints, this.balances);
 
-    let withdrawalsRootHex = "";
+    let withdrawalsRootHex = `0x${"00".repeat(32)}`;
     const withdrawalProofs: SerializedWithdrawalProof[] = [];
 
     if (withdrawals.length > 0) {
@@ -136,8 +158,6 @@ export class MedVaultLedger {
           withdrawalsRootHex: bytesToHex(proof.withdrawalsRoot),
         });
       });
-    } else {
-      withdrawalsRootHex = `0x${"00".repeat(32)}`;
     }
 
     const txCount = checkpoints.length + withdrawals.length;
@@ -178,35 +198,70 @@ export class MedVaultLedger {
   }
 }
 
-/** Independently verify a MedVaultBatchArtifact (signatures, anchor bytes, withdrawal proofs). */
+/** Independently verify a MedVaultBatchArtifact (header, signatures, anchor bytes, withdrawal proofs). */
 export function verifyBatchArtifact(artifact: MedVaultBatchArtifact): BatchVerificationReport {
   const errors: string[] = [];
 
-  const expectedAnchorBytes = anchorSignBytesV2({
-    chainId: artifact.chainId,
-    layerId: artifact.rollupId,
-    layerHeight: artifact.batchIndex,
-    stateRoot: artifact.stateRoot,
-    validatorSetHash: artifact.ciphertextCommitment,
-    transactionCount: artifact.txCount,
-    compressedStateProof: "",
-  });
+  if (!isValidRollupId(artifact.rollupId)) {
+    errors.push(`Invalid rollupId: "${artifact.rollupId}"`);
+  }
+  if (!isHex32(artifact.prevStateRoot)) {
+    errors.push("prevStateRoot must be a 32-byte hex string");
+  }
+  if (!isHex32(artifact.stateRoot)) {
+    errors.push("stateRoot must be a 32-byte hex string");
+  }
+  if (!isHex32(artifact.withdrawalsRoot)) {
+    errors.push("withdrawalsRoot must be a 32-byte hex string");
+  }
 
-  const anchorSignBytesMatch =
-    bytesToHex(expectedAnchorBytes) === artifact.anchorSignBytesHex.toLowerCase();
+  let sealedHeaderValid = false;
+  try {
+    const blobBytes = base64ToBytes(artifact.sealedBlobBase64);
+    const header = parseBatchHeader(blobBytes);
+    const contextOk = header.context === artifact.rollupId;
+    const indexOk = header.batchIndex === BigInt(artifact.batchIndex);
+    const epochOk = header.epoch.toString() === artifact.epoch;
+    if (!contextOk) errors.push("QoreSeal batch header context mismatch");
+    if (!indexOk) errors.push("QoreSeal batch header batchIndex mismatch");
+    if (!epochOk) errors.push("QoreSeal batch header epoch mismatch");
+    sealedHeaderValid = contextOk && indexOk && epochOk;
+  } catch (err) {
+    errors.push(`Invalid QoreSeal batch blob: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  let anchorSignBytesMatch = false;
+  let expectedAnchorBytes: Uint8Array | undefined;
+  try {
+    expectedAnchorBytes = anchorSignBytesV2({
+      chainId: artifact.chainId,
+      layerId: artifact.rollupId,
+      layerHeight: artifact.batchIndex,
+      stateRoot: artifact.stateRoot,
+      validatorSetHash: artifact.ciphertextCommitment,
+      transactionCount: artifact.txCount,
+      compressedStateProof: "",
+    });
+    anchorSignBytesMatch =
+      bytesToHex(expectedAnchorBytes) === artifact.anchorSignBytesHex.toLowerCase();
+  } catch {
+    anchorSignBytesMatch = false;
+  }
   if (!anchorSignBytesMatch) {
     errors.push("Canonical anchorSignBytesV2 mismatch against batch header fields");
   }
 
   let signatureValid = false;
-  try {
-    signatureValid = pqcVerify(
-      hexToBytes(artifact.pqcPublicKeyHex),
-      expectedAnchorBytes,
-      hexToBytes(artifact.anchorSignatureHex),
-    );
-  } catch {
-    signatureValid = false;
+  if (expectedAnchorBytes && expectedAnchorBytes.length > 0) {
+    try {
+      signatureValid = pqcVerify(
+        hexToBytes(artifact.pqcPublicKeyHex),
+        expectedAnchorBytes,
+        hexToBytes(artifact.anchorSignatureHex),
+      );
+    } catch {
+      signatureValid = false;
+    }
   }
   if (!signatureValid) {
     errors.push("ML-DSA-87 anchor signature verification failed");
@@ -214,6 +269,11 @@ export function verifyBatchArtifact(artifact: MedVaultBatchArtifact): BatchVerif
 
   let withdrawalsRootMatch = true;
   let allWithdrawalProofsValid = true;
+
+  if (artifact.withdrawalProofs.length !== artifact.withdrawals.length) {
+    allWithdrawalProofsValid = false;
+    errors.push("withdrawalProofs length does not match withdrawals length");
+  }
 
   if (artifact.withdrawals.length > 0) {
     const tree = withdrawalsTree(artifact.withdrawals, {
@@ -229,29 +289,36 @@ export function verifyBatchArtifact(artifact: MedVaultBatchArtifact): BatchVerif
     }
 
     for (const p of artifact.withdrawalProofs) {
-      const leaf = withdrawalLeafV2(artifact.chainId, {
-        rollupId: artifact.rollupId,
-        withdrawalIndex: p.withdrawalIndex,
-        recipient: p.recipient,
-        denom: p.denom,
-        amount: p.amount,
-      });
-      const ok = verifyBinaryMerkleProof(
-        leaf,
-        p.withdrawalIndex,
-        p.siblingsHex.map((s) => hexToBytes(s)),
-        tree.root,
-        { hashLeaves: false },
-      );
-      if (!ok) {
+      try {
+        const leaf = withdrawalLeafV2(artifact.chainId, {
+          rollupId: artifact.rollupId,
+          withdrawalIndex: p.withdrawalIndex,
+          recipient: p.recipient,
+          denom: p.denom,
+          amount: p.amount,
+        });
+        const ok = verifyBinaryMerkleProof(
+          leaf,
+          p.withdrawalIndex,
+          p.siblingsHex.map((s) => hexToBytes(s)),
+          tree.root,
+          { hashLeaves: false },
+        );
+        if (!ok) {
+          allWithdrawalProofsValid = false;
+          errors.push(`Withdrawal proof #${p.withdrawalIndex} failed SHAKE-256 Merkle verification`);
+        }
+      } catch {
         allWithdrawalProofsValid = false;
-        errors.push(`Withdrawal proof #${p.withdrawalIndex} failed SHAKE-256 Merkle verification`);
+        errors.push(`Withdrawal proof #${p.withdrawalIndex} malformed`);
       }
     }
   }
 
   return {
     valid:
+      errors.length === 0 &&
+      sealedHeaderValid &&
       signatureValid &&
       anchorSignBytesMatch &&
       withdrawalsRootMatch &&
@@ -261,6 +328,7 @@ export function verifyBatchArtifact(artifact: MedVaultBatchArtifact): BatchVerif
       anchorSignBytesMatch,
       withdrawalsRootMatch,
       allWithdrawalProofsValid,
+      sealedHeaderValid,
     },
     errors,
   };

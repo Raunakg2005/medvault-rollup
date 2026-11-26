@@ -28,7 +28,7 @@ func TestVerifyValidTypeScriptArtifact(t *testing.T) {
 	if verdict.Verdict != "VERIFIED" {
 		t.Fatalf("expected VERIFIED, got %s with errors: %v", verdict.Verdict, verdict.Errors)
 	}
-	if !verdict.Mldsa87Valid || !verdict.AnchorBytesValid || !verdict.CiphertextValid || !verdict.WithdrawalsValid {
+	if !verdict.SealedHeaderOk || !verdict.Mldsa87Valid || !verdict.AnchorBytesValid || !verdict.CiphertextValid || !verdict.WithdrawalsValid {
 		t.Fatalf("expected all verification checks true, got %+v", verdict)
 	}
 }
@@ -74,5 +74,38 @@ func TestDetectsTamperedWithdrawalAmount(t *testing.T) {
 	verdict := VerifyArtifact(artifact)
 	if verdict.Verdict != "FRAUD_ALERT" || verdict.WithdrawalsValid {
 		t.Fatalf("expected FRAUD_ALERT with WithdrawalsValid=false, got %+v", verdict)
+	}
+}
+
+func TestDetectsEpochMismatch(t *testing.T) {
+	artifact := loadDemoArtifact(t)
+	artifact.Epoch = "999"
+
+	verdict := VerifyArtifact(artifact)
+	if verdict.Verdict != "FRAUD_ALERT" || verdict.SealedHeaderOk {
+		t.Fatalf("expected FRAUD_ALERT with SealedHeaderOk=false, got %+v", verdict)
+	}
+}
+
+func TestDetectsMissingWithdrawalProof(t *testing.T) {
+	artifact := loadDemoArtifact(t)
+	if len(artifact.WithdrawalProofs) == 0 {
+		t.Skip("no withdrawal proofs in artifact")
+	}
+	artifact.WithdrawalProofs = artifact.WithdrawalProofs[:0]
+
+	verdict := VerifyArtifact(artifact)
+	if verdict.Verdict != "FRAUD_ALERT" || verdict.WithdrawalsValid {
+		t.Fatalf("expected FRAUD_ALERT with WithdrawalsValid=false, got %+v", verdict)
+	}
+}
+
+func TestDetectsInvalidRollupID(t *testing.T) {
+	artifact := loadDemoArtifact(t)
+	artifact.RollupID = "INVALID/ID"
+
+	verdict := VerifyArtifact(artifact)
+	if verdict.Verdict != "FRAUD_ALERT" || len(verdict.Errors) == 0 {
+		t.Fatalf("expected FRAUD_ALERT for invalid rollup ID, got %+v", verdict)
 	}
 }

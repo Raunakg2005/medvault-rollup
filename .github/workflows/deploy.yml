@@ -1,7 +1,7 @@
 # Deploy this rollup from CI.
 #
-# Manually triggered (workflow_dispatch). It runs `pnpm doctor` (preflight
-# checks) and then `pnpm create` (creates the rollup on the configured network).
+# Manually triggered (workflow_dispatch). It runs `npm run doctor` (preflight
+# checks) and then `npm run create` (creates the rollup on the configured network).
 #
 # Before running, set these repository secrets
 # (Settings -> Secrets and variables -> Actions):
@@ -27,22 +27,20 @@ jobs:
       QORE_REST_URL: ${{ secrets.QORE_REST_URL }}
       QORE_EVM_RPC_URL: ${{ secrets.QORE_EVM_RPC_URL }}
       QORE_NETWORK: ${{ vars.QORE_NETWORK || 'testnet' }}
-      QORE_ROLLUP_ID: ${{ vars.QORE_ROLLUP_ID }}
+      QORE_ROLLUP_ID: ${{ vars.QORE_ROLLUP_ID || 'medvault-rollup' }}
     steps:
       - uses: actions/checkout@v4
 
-      - uses: pnpm/action-setup@v4
-
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
-          cache: pnpm
+          node-version: 22
+          cache: npm
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: npm ci
 
       - name: Preflight checks
-        run: pnpm doctor
+        run: npm run doctor
 
       - name: Create rollup
-        run: pnpm create
+        run: npm run create

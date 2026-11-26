@@ -53,6 +53,7 @@ export interface BatchVerificationReport {
     anchorSignBytesMatch: boolean;
     withdrawalsRootMatch: boolean;
     allWithdrawalProofsValid: boolean;
+    sealedHeaderValid: boolean;
   };
   errors: string[];
 }

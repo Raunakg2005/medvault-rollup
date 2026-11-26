@@ -6,9 +6,11 @@ import {
   generateSealKeys,
   open,
   openBatch,
+  parseBatchHeader,
   recipientOf,
   seal,
   validateMlkemPublicKey,
+  type BatchHeader,
   type EpochRotation,
   type SealKeyPair,
   type SealRecipient,
@@ -18,6 +20,23 @@ import type { ClinicalCheckpoint } from "./types.js";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+
+function assertNonEmpty(value: string, fieldName: string): void {
+  if (!value || value.trim().length === 0) {
+    throw new Error(`${fieldName} must be a non-empty string`);
+  }
+}
+
+export function validateCheckpoint(checkpoint: ClinicalCheckpoint): void {
+  assertNonEmpty(checkpoint.id, "checkpoint.id");
+  assertNonEmpty(checkpoint.trialId, "checkpoint.trialId");
+  assertNonEmpty(checkpoint.siteId, "checkpoint.siteId");
+  assertNonEmpty(checkpoint.patientCohortHash, "checkpoint.patientCohortHash");
+  assertNonEmpty(checkpoint.biomarkerSummary, "checkpoint.biomarkerSummary");
+  if (!Number.isInteger(checkpoint.adverseEventsCount) || checkpoint.adverseEventsCount < 0) {
+    throw new Error("checkpoint.adverseEventsCount must be a non-negative integer");
+  }
+}
 
 /**
  * Manages post-quantum confidentiality for MedVault clinical trial records
@@ -30,6 +49,8 @@ export class MedVaultConfidentialStore {
   private readonly codec: PrivateBatchCodec;
 
   constructor(chainId = "qorechain-diana", rollupId = "medvault-rollup") {
+    assertNonEmpty(chainId, "chainId");
+    assertNonEmpty(rollupId, "rollupId");
     this.chainId = chainId;
     this.rollupId = rollupId;
     this.epochManager = new EpochKeyManager({
@@ -49,12 +70,21 @@ export class MedVaultConfidentialStore {
     return recipientOf(keys);
   }
 
+  static inspectSealedBatchHeader(blob: Uint8Array): BatchHeader {
+    if (!blob || blob.length === 0) {
+      throw new Error("Sealed batch blob cannot be empty");
+    }
+    return parseBatchHeader(blob);
+  }
+
   registerMember(memberId: string, keys: SealKeyPair): EpochRotation {
+    assertNonEmpty(memberId, "memberId");
     const recipient = MedVaultConfidentialStore.toRecipient(keys);
     return this.epochManager.addMember(memberId, recipient);
   }
 
   revokeMember(memberId: string): EpochRotation {
+    assertNonEmpty(memberId, "memberId");
     return this.epochManager.removeMember(memberId);
   }
 
@@ -74,6 +104,10 @@ export class MedVaultConfidentialStore {
     checkpoint: ClinicalCheckpoint,
     recipients: SealRecipient[],
   ): { binary: Uint8Array; text: string } {
+    validateCheckpoint(checkpoint);
+    if (!recipients || recipients.length === 0) {
+      throw new Error("At least one SealRecipient is required");
+    }
     const plaintext = encoder.encode(JSON.stringify(checkpoint));
     const aad = encoder.encode(`${this.chainId}|${this.rollupId}|${checkpoint.trialId}`);
     const binary = seal({
@@ -93,6 +127,7 @@ export class MedVaultConfidentialStore {
     keys: SealKeyPair,
     trialId: string,
   ): ClinicalCheckpoint {
+    assertNonEmpty(trialId, "trialId");
     const bytes = typeof envelope === "string" ? envelopeFromText(envelope) : envelope;
     const aad = encoder.encode(`${this.chainId}|${this.rollupId}|${trialId}`);
     const pt = open({
@@ -107,6 +142,12 @@ export class MedVaultConfidentialStore {
 
   /** Encrypt an entire clinical batch under the active epoch key. */
   sealBatchBlob(batchIndex: number, checkpoints: ClinicalCheckpoint[]): SealedBatch {
+    if (!Number.isInteger(batchIndex) || batchIndex < 0) {
+      throw new Error("batchIndex must be a non-negative integer");
+    }
+    for (const cp of checkpoints) {
+      validateCheckpoint(cp);
+    }
     const payload = encoder.encode(JSON.stringify(checkpoints));
     return this.codec.seal(batchIndex, payload);
   }

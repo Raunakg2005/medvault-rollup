@@ -1,6 +1,6 @@
 import "dotenv/config";
 import { checkPreflight, signerFromEnv } from "@qorechain/rdk";
-import { getClient, ROLLUP_ID } from "./client.js";
+import { getClient } from "./client.js";
 import { buildConfig } from "../rollup.config.js";
 
 async function main(): Promise<void> {
