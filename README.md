@@ -104,7 +104,7 @@ Copy `.env.example` to `.env` to configure network, endpoints, key custody, pinn
 
 ## Credits & Open-Source Kits Used
 - **QoreChain Rollup Development Kit**: `@qorechain/rdk` & `github.com/qorechain/qorechain-rdk/packages/go`
-- **QoreChain SDK & PQC**: `@qorechain/sdk`, `@qorechain/pqc` & `github.com/qorechain/qorechain-pqc/go`
+- **QoreChain SDK, EVM & PQC**: `@qorechain/sdk`, `@qorechain/evm`, `@qorechain/pqc` & `github.com/qorechain/qorechain-pqc/go`
 - **QoreSeal**: `@qorechain/qoreseal` & `github.com/qorechain/qoreseal/go`
 - **QoreScan**: `@qorechain/qorescan` (CycloneDX 1.6 CBOM + DORA compliance reporting)
 - **Scaffold**: `create-qorechain-rollup` (`enterprise-rollup` preset)

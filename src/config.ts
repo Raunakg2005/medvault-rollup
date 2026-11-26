@@ -10,7 +10,7 @@ export interface MedVaultConfig {
   rollupId: string;
   restUrl?: string;
   rpcUrl?: string;
-  evmRpcUrl?: string;
+  evmRpcUrl: string;
   gasPrice: string;
   grantDenom: string;
   expectedSequencerPubKeyHex?: string;
@@ -91,6 +91,8 @@ function optionalTrimmed(raw: string | undefined): string | undefined {
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): MedVaultConfig {
   const network = parseNetwork(env.QORE_NETWORK);
   const defaultChainId = network === "mainnet" ? "qorechain-vladi" : "qorechain-diana";
+  const defaultEvmRpcUrl =
+    network === "mainnet" ? "https://evm.qore.host" : "https://evm-testnet.qore.host";
   const chainId = optionalTrimmed(env.QORE_CHAIN_ID) ?? defaultChainId;
   const rollupId = optionalTrimmed(env.QORE_ROLLUP_ID) ?? "medvault-rollup";
 
@@ -126,7 +128,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): MedVaultConfig
     rollupId,
     restUrl: optionalTrimmed(env.QORE_REST_URL),
     rpcUrl: optionalTrimmed(env.QORE_RPC_URL),
-    evmRpcUrl: optionalTrimmed(env.QORE_EVM_RPC_URL),
+    evmRpcUrl: optionalTrimmed(env.QORE_EVM_RPC_URL) ?? defaultEvmRpcUrl,
     gasPrice: optionalTrimmed(env.QORE_GAS_PRICE) ?? "0.15uqor",
     grantDenom,
     expectedSequencerPubKeyHex: optionalTrimmed(env.MEDVAULT_EXPECTED_SEQUENCER_PUBKEY_HEX),

@@ -3,8 +3,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bytesToHex } from "@qorechain/rdk";
+import { custom } from "viem";
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.js";
+import { getEvmEngineTelemetry } from "../src/medvault/evm-bridge.js";
 import {
   MedVaultLedger,
   computeStateRoot,
@@ -293,5 +295,32 @@ describe("MedVault Rollup post-quantum confidentiality and settlement", () => {
     } finally {
       await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
     }
+  });
+
+  it("queries QoreChain EVM Engine telemetry & precompiles via @qorechain/evm", async () => {
+    const mockTransport = custom({
+      async request({ method }: { method: string }) {
+        if (method === "eth_chainId") return "0x15b38";
+        if (method === "eth_blockNumber") return "0xa4c920";
+        if (method === "eth_gasPrice") return "0x3b9aca00";
+        throw new Error(`Unexpected RPC method: ${method}`);
+      },
+    });
+    const evm = await getEvmEngineTelemetry({ transport: mockTransport });
+    expect(evm.connected).toBe(true);
+    expect(evm.evmChainId).toBe(0x15b38);
+    expect(evm.evmChainIdHex).toBe("0x15b38");
+    expect(evm.latestEvmBlock).toBe(String(0xa4c920));
+    expect(evm.gasPriceWei).toBe(String(0x3b9aca00));
+    expect(evm.precompiles.pqcVerify).toMatch(/^0x0+a01$/i);
+
+    const failingTransport = custom({
+      async request() {
+        throw new Error("EVM node unreachable");
+      },
+    });
+    const offline = await getEvmEngineTelemetry({ transport: failingTransport });
+    expect(offline.connected).toBe(false);
+    expect(offline.error?.length).toBeGreaterThan(0);
   });
 });

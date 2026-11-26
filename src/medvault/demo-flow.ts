@@ -3,6 +3,7 @@ import { dirname } from "node:path";
 import { bytesToHex } from "@qorechain/rdk";
 import { getClient } from "../client.js";
 import { loadConfig } from "../config.js";
+import { getEvmEngineTelemetry } from "./evm-bridge.js";
 import { MedVaultLedger, verifyBatchArtifact } from "./ledger.js";
 import { MedVaultConfidentialStore } from "./vault.js";
 import type { ClinicalCheckpoint } from "./types.js";
@@ -88,8 +89,9 @@ export async function runMedVaultDemo() {
     expectedSequencerPubKeyHex: pinnedKey,
   });
 
-  // 3. Query live QoreChain testnet telemetry (non-fatal if offline)
-  let testnetInfo: Record<string, unknown> = { connected: false };
+  // 3. Query live QoreChain testnet + EVM Engine telemetry (non-fatal if offline)
+  const evmTelemetry = await getEvmEngineTelemetry({ cfg });
+  let testnetInfo: Record<string, unknown> = { connected: false, evm: evmTelemetry };
   try {
     const client = getClient(cfg);
     const [height, params] = await Promise.all([
@@ -102,11 +104,13 @@ export async function runMedVaultDemo() {
       latestHeight: height,
       minStakeForRollup: params.minStakeForRollup,
       defaultChallengeWindowSecs: params.defaultChallengeWindow,
+      evm: evmTelemetry,
     };
   } catch (err) {
     testnetInfo = {
       connected: false,
       error: err instanceof Error ? err.message : String(err),
+      evm: evmTelemetry,
     };
   }
 
@@ -139,6 +143,7 @@ async function main(): Promise<void> {
   console.log(`Withdrawals Root:     ${result.artifact.withdrawalsRoot}`);
   console.log(`Ciphertext Commit:    ${result.artifact.ciphertextCommitment}`);
   console.log(`ML-DSA-87 Verified:   ${result.verification.valid}`);
+  console.log(`EVM Engine:           ${JSON.stringify(result.testnetInfo.evm)}`);
   console.log(`Testnet Status:       ${JSON.stringify(result.testnetInfo)}`);
   console.log(`Saved batch artifact: ${cfg.artifactPath}`);
 

@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { getClient } from "./client.js";
 import { loadConfig, type MedVaultConfig } from "./config.js";
 import { runMedVaultDemo } from "./medvault/demo-flow.js";
+import { getEvmEngineTelemetry } from "./medvault/evm-bridge.js";
 import { verifyBatchArtifact } from "./medvault/ledger.js";
 import type { MedVaultBatchArtifact } from "./medvault/types.js";
 
@@ -199,9 +200,10 @@ export function createMedVaultServer(
     if (req.method === "GET" && url.pathname === "/api/testnet") {
       try {
         const client = getClient(baseCfg);
-        const [height, params] = await Promise.all([
+        const [height, params, evm] = await Promise.all([
           client.rest.getLatestHeight(),
           client.params(),
+          getEvmEngineTelemetry({ cfg: baseCfg }),
         ]);
         let rollup: unknown = null;
         try {
@@ -216,6 +218,7 @@ export function createMedVaultServer(
           latestHeight: height,
           params,
           rollup,
+          evm,
         });
       } catch (err) {
         sendJson(res, 502, { ok: false, error: err instanceof Error ? err.message : String(err) });
