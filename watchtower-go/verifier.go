@@ -2,6 +2,7 @@ package main
 
 import (
 	"crypto/sha3"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
@@ -50,31 +51,56 @@ type MedVaultBatchArtifact struct {
 	CreatedAt            string                      `json:"createdAt"`
 }
 
-type AuditVerdict struct {
-	Verdict          string   `json:"verdict"`
-	ChainID          string   `json:"chainId"`
-	RollupID         string   `json:"rollupId"`
-	BatchIndex       uint64   `json:"batchIndex"`
-	BatchHeaderEpoch uint64   `json:"batchHeaderEpoch"`
-	BatchContext     string   `json:"batchContext"`
-	SealedHeaderOk   bool     `json:"sealedHeaderValid"`
-	Mldsa87Valid     bool     `json:"mldsa87Valid"`
-	AnchorBytesValid bool     `json:"anchorBytesValid"`
-	CiphertextValid  bool     `json:"ciphertextCommitmentValid"`
-	WithdrawalsValid bool     `json:"withdrawalsTreeValid"`
-	Errors           []string `json:"errors"`
+type VerifyOptions struct {
+	ExpectedSequencerPubKeyHex string
+	PreviousArtifact           *MedVaultBatchArtifact
 }
 
-// VerifyArtifact independently validates a TypeScript-generated MedVaultBatchArtifact:
-// rollup ID, 32-byte roots, QoreSeal batch header, SHA3-256 ciphertext commitment,
-// AnchorSignBytesV2, ML-DSA-87 signature, and v2 SHAKE-256 withdrawal Merkle proofs.
+type AuditVerdict struct {
+	Verdict               string   `json:"verdict"`
+	ChainID               string   `json:"chainId"`
+	RollupID              string   `json:"rollupId"`
+	BatchIndex            uint64   `json:"batchIndex"`
+	BatchHeaderEpoch      uint64   `json:"batchHeaderEpoch"`
+	BatchContext          string   `json:"batchContext"`
+	SealedHeaderOk        bool     `json:"sealedHeaderValid"`
+	Mldsa87Valid          bool     `json:"mldsa87Valid"`
+	AnchorBytesValid      bool     `json:"anchorBytesValid"`
+	CiphertextValid       bool     `json:"ciphertextCommitmentValid"`
+	WithdrawalsValid      bool     `json:"withdrawalsTreeValid"`
+	TrustedSequencerValid bool     `json:"trustedSequencerValid"`
+	ChainContinuityValid  bool     `json:"chainContinuityValid"`
+	Errors                []string `json:"errors"`
+}
+
+func equalHexConstantTime(a, b string) bool {
+	na := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(a), "0x"))
+	nb := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(b), "0x"))
+	if len(na) == 0 || len(na) != len(nb) {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(na), []byte(nb)) == 1
+}
+
+// VerifyArtifact validates a TypeScript-generated MedVaultBatchArtifact without
+// pinned sequencer identity or parent batch linkage.
 func VerifyArtifact(artifact MedVaultBatchArtifact) AuditVerdict {
+	return VerifyArtifactWithOptions(artifact, VerifyOptions{})
+}
+
+// VerifyArtifactWithOptions independently validates a MedVaultBatchArtifact:
+// pinned sequencer key, 32-byte roots, txCount bounds, QoreSeal header,
+// SHA3-256 ciphertext commitment, AnchorSignBytesV2, ML-DSA-87 signature,
+// duplicate-free v2 SHAKE-256 withdrawal Merkle proofs, and parent continuity.
+func VerifyArtifactWithOptions(artifact MedVaultBatchArtifact, opts VerifyOptions) AuditVerdict {
 	verdict := AuditVerdict{
-		Verdict:    "FRAUD_ALERT",
-		ChainID:    artifact.ChainID,
-		RollupID:   artifact.RollupID,
-		BatchIndex: artifact.BatchIndex,
-		Errors:     []string{},
+		Verdict:               "FRAUD_ALERT",
+		ChainID:               artifact.ChainID,
+		RollupID:              artifact.RollupID,
+		BatchIndex:            artifact.BatchIndex,
+		TrustedSequencerValid: true,
+		ChainContinuityValid:  true,
+		Errors:                []string{},
 	}
 
 	if strings.TrimSpace(artifact.ChainID) == "" {
@@ -82,6 +108,16 @@ func VerifyArtifact(artifact MedVaultBatchArtifact) AuditVerdict {
 	}
 	if !rdk.IsValidRollupID(artifact.RollupID) {
 		verdict.Errors = append(verdict.Errors, fmt.Sprintf("invalid rollupId %q", artifact.RollupID))
+	}
+	if artifact.TxCount == 0 || artifact.TxCount < uint64(len(artifact.Withdrawals)) {
+		verdict.Errors = append(verdict.Errors, "txCount must be > 0 and >= len(withdrawals)")
+	}
+
+	if strings.TrimSpace(opts.ExpectedSequencerPubKeyHex) != "" {
+		if !equalHexConstantTime(artifact.PqcPublicKeyHex, opts.ExpectedSequencerPubKeyHex) {
+			verdict.TrustedSequencerValid = false
+			verdict.Errors = append(verdict.Errors, "sequencer public key does not match pinned trusted key")
+		}
 	}
 
 	// 1. Validate 32-byte roots
@@ -125,7 +161,7 @@ func VerifyArtifact(artifact MedVaultBatchArtifact) AuditVerdict {
 
 		sum := sha3.Sum256(blob)
 		actualCommit := hex.EncodeToString(sum[:])
-		if strings.EqualFold(actualCommit, strings.TrimPrefix(artifact.CiphertextCommitment, "0x")) {
+		if equalHexConstantTime(actualCommit, artifact.CiphertextCommitment) {
 			verdict.CiphertextValid = true
 		} else {
 			verdict.Errors = append(verdict.Errors, "SHA3-256 ciphertextCommitment mismatch against sealed blob")
@@ -143,7 +179,7 @@ func VerifyArtifact(artifact MedVaultBatchArtifact) AuditVerdict {
 		"",
 	)
 	expectedAnchorHex := hex.EncodeToString(expectedAnchorBytes)
-	if strings.EqualFold(expectedAnchorHex, artifact.AnchorSignBytesHex) {
+	if equalHexConstantTime(expectedAnchorHex, artifact.AnchorSignBytesHex) {
 		verdict.AnchorBytesValid = true
 	} else {
 		verdict.Errors = append(verdict.Errors, "AnchorSignBytesV2 mismatch")
@@ -159,7 +195,7 @@ func VerifyArtifact(artifact MedVaultBatchArtifact) AuditVerdict {
 		verdict.Errors = append(verdict.Errors, "ML-DSA-87 signature verification failed")
 	}
 
-	// 4. Recompute v2 SHAKE-256 withdrawals Merkle tree & verify all withdrawal proofs
+	// 4. Recompute v2 SHAKE-256 withdrawals Merkle tree & verify all duplicate-free withdrawal proofs
 	verdict.WithdrawalsValid = true
 	if len(artifact.WithdrawalProofs) != len(artifact.Withdrawals) {
 		verdict.WithdrawalsValid = false
@@ -192,18 +228,33 @@ func VerifyArtifact(artifact MedVaultBatchArtifact) AuditVerdict {
 				verdict.Errors = append(verdict.Errors, fmt.Sprintf("withdrawals tree error: %v", terr))
 			} else {
 				expectedWRoot := "0x" + hex.EncodeToString(tree.Root)
-				if !strings.EqualFold(expectedWRoot, artifact.WithdrawalsRoot) {
+				if !equalHexConstantTime(expectedWRoot, artifact.WithdrawalsRoot) {
 					verdict.WithdrawalsValid = false
 					verdict.Errors = append(verdict.Errors, "withdrawalsRoot mismatch")
 				}
 				hashLeavesFalse := false
-				opts := &rdk.MerkleOptions{HashLeaves: &hashLeavesFalse}
+				merkleOpts := &rdk.MerkleOptions{HashLeaves: &hashLeavesFalse}
+				seenIndices := make(map[int]bool, len(artifact.WithdrawalProofs))
 				for _, p := range artifact.WithdrawalProofs {
 					if p.WithdrawalIndex < 0 || p.WithdrawalIndex >= len(tree.Leaves) {
 						verdict.WithdrawalsValid = false
 						verdict.Errors = append(verdict.Errors, "withdrawal proof index out of range")
 						continue
 					}
+					if seenIndices[p.WithdrawalIndex] {
+						verdict.WithdrawalsValid = false
+						verdict.Errors = append(verdict.Errors, fmt.Sprintf("duplicate withdrawal proof index #%d", p.WithdrawalIndex))
+						continue
+					}
+					seenIndices[p.WithdrawalIndex] = true
+
+					wEntry := artifact.Withdrawals[p.WithdrawalIndex]
+					if p.Recipient != wEntry.Recipient || p.Denom != wEntry.Denom || p.Amount != wEntry.Amount {
+						verdict.WithdrawalsValid = false
+						verdict.Errors = append(verdict.Errors, fmt.Sprintf("withdrawal proof #%d does not match withdrawal entry", p.WithdrawalIndex))
+						continue
+					}
+
 					siblings := make([][]byte, 0, len(p.SiblingsHex))
 					siblingErr := false
 					for _, sh := range p.SiblingsHex {
@@ -216,7 +267,7 @@ func VerifyArtifact(artifact MedVaultBatchArtifact) AuditVerdict {
 						}
 						siblings = append(siblings, sb)
 					}
-					if !siblingErr && !rdk.VerifyBinaryMerkleProof(tree.Leaves[p.WithdrawalIndex], p.WithdrawalIndex, siblings, tree.Root, opts) {
+					if !siblingErr && !rdk.VerifyBinaryMerkleProof(tree.Leaves[p.WithdrawalIndex], p.WithdrawalIndex, siblings, tree.Root, merkleOpts) {
 						verdict.WithdrawalsValid = false
 						verdict.Errors = append(verdict.Errors, fmt.Sprintf("withdrawal proof #%d failed", p.WithdrawalIndex))
 					}
@@ -225,7 +276,41 @@ func VerifyArtifact(artifact MedVaultBatchArtifact) AuditVerdict {
 		}
 	}
 
-	if verdict.SealedHeaderOk && verdict.Mldsa87Valid && verdict.AnchorBytesValid && verdict.CiphertextValid && verdict.WithdrawalsValid && len(verdict.Errors) == 0 {
+	// 5. Optional parent-batch chain continuity check
+	if opts.PreviousArtifact != nil {
+		prev := opts.PreviousArtifact
+		if artifact.ChainID != prev.ChainID {
+			verdict.ChainContinuityValid = false
+			verdict.Errors = append(verdict.Errors, "chain continuity broken: chainId mismatch")
+		}
+		if artifact.RollupID != prev.RollupID {
+			verdict.ChainContinuityValid = false
+			verdict.Errors = append(verdict.Errors, "chain continuity broken: rollupId mismatch")
+		}
+		if artifact.BatchIndex != prev.BatchIndex+1 {
+			verdict.ChainContinuityValid = false
+			verdict.Errors = append(verdict.Errors, fmt.Sprintf("chain continuity broken: expected batchIndex %d, got %d", prev.BatchIndex+1, artifact.BatchIndex))
+		}
+		if !equalHexConstantTime(artifact.PrevStateRoot, prev.StateRoot) {
+			verdict.ChainContinuityValid = false
+			verdict.Errors = append(verdict.Errors, "chain continuity broken: prevStateRoot does not match previous stateRoot")
+		}
+		curEp, curErr := strconv.ParseUint(artifact.Epoch, 10, 64)
+		prevEp, prevErr := strconv.ParseUint(prev.Epoch, 10, 64)
+		if curErr != nil || prevErr != nil || curEp < prevEp {
+			verdict.ChainContinuityValid = false
+			verdict.Errors = append(verdict.Errors, "chain continuity broken: QoreSeal epoch rolled backwards")
+		}
+	}
+
+	if verdict.SealedHeaderOk &&
+		verdict.Mldsa87Valid &&
+		verdict.AnchorBytesValid &&
+		verdict.CiphertextValid &&
+		verdict.WithdrawalsValid &&
+		verdict.TrustedSequencerValid &&
+		verdict.ChainContinuityValid &&
+		len(verdict.Errors) == 0 {
 		verdict.Verdict = "VERIFIED"
 	}
 	return verdict

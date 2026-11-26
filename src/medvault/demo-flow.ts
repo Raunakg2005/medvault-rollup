@@ -1,14 +1,15 @@
-import "dotenv/config";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { getClient, ROLLUP_ID } from "../client.js";
+import { dirname } from "node:path";
+import { bytesToHex } from "@qorechain/rdk";
+import { getClient } from "../client.js";
+import { loadConfig } from "../config.js";
 import { MedVaultLedger, verifyBatchArtifact } from "./ledger.js";
 import { MedVaultConfidentialStore } from "./vault.js";
 import type { ClinicalCheckpoint } from "./types.js";
 
 export async function runMedVaultDemo() {
-  const chainId = "qorechain-diana";
-  const vault = new MedVaultConfidentialStore(chainId, ROLLUP_ID);
+  const cfg = loadConfig();
+  const vault = new MedVaultConfidentialStore(cfg.chainId, cfg.rollupId);
 
   // 1. Generate ML-KEM-1024 + X25519 keys for authorized healthcare stakeholders
   const hospitalKeys = MedVaultConfidentialStore.createMemberKeys();
@@ -26,7 +27,7 @@ export async function runMedVaultDemo() {
   const checkpoints: ClinicalCheckpoint[] = [
     {
       id: "cp-001",
-      trialId: "ONCO-2026-IND",
+      trialId: cfg.demo.trialId,
       siteId: "hospital-mumbai",
       phase: "Phase III",
       patientCohortHash: "0x8a9f4b21c3e0d712a9881b20c455f1990e3c7a12d9e4f1108877665544332211",
@@ -36,7 +37,7 @@ export async function runMedVaultDemo() {
     },
     {
       id: "cp-002",
-      trialId: "ONCO-2026-IND",
+      trialId: cfg.demo.trialId,
       siteId: "hospital-mumbai",
       phase: "Phase III",
       patientCohortHash: "0x3c11d0e8a4b29901f4421a8e7c556011d9902b3c4d5e6f7a8b9c0d1e2f3a4b5c",
@@ -68,34 +69,36 @@ export async function runMedVaultDemo() {
   );
 
   // 2. Build L2 rollup batch with sponsor grant deposit + milestone L1 withdrawal + ML-DSA-87 anchor
-  const ledger = new MedVaultLedger({ chainId, rollupId: ROLLUP_ID });
-  const hospitalAddr = "qor1hospitalmumbai000000000000000000000demo";
-  ledger.depositGrant(hospitalAddr, 1_500_000_000n); // 1,500 QOR research grant
+  const ledger = new MedVaultLedger({ chainId: cfg.chainId, rollupId: cfg.rollupId });
+  ledger.depositGrant(cfg.demo.recipient, cfg.demo.depositUqor);
 
   for (const cp of checkpoints) {
     ledger.queueCheckpoint(cp);
   }
   ledger.queueGrantWithdrawal({
-    recipient: hospitalAddr,
-    denom: "uqor",
-    amount: "500000000", // 500 QOR milestone payout
-    milestoneRef: "ONCO-2026-IND:PHASE-III-INTERIM",
+    recipient: cfg.demo.recipient,
+    denom: cfg.grantDenom,
+    amount: cfg.demo.withdrawalUqor,
+    milestoneRef: cfg.demo.milestoneRef,
   });
 
   const artifact = ledger.buildAndSignBatch(vault);
-  const verification = verifyBatchArtifact(artifact);
+  const pinnedKey = cfg.expectedSequencerPubKeyHex ?? bytesToHex(ledger.sequencerKeys.publicKey);
+  const verification = verifyBatchArtifact(artifact, {
+    expectedSequencerPubKeyHex: pinnedKey,
+  });
 
   // 3. Query live QoreChain testnet telemetry (non-fatal if offline)
   let testnetInfo: Record<string, unknown> = { connected: false };
   try {
-    const client = getClient();
+    const client = getClient(cfg);
     const [height, params] = await Promise.all([
       client.rest.getLatestHeight(),
       client.params(),
     ]);
     testnetInfo = {
       connected: true,
-      chainId,
+      chainId: cfg.chainId,
       latestHeight: height,
       minStakeForRollup: params.minStakeForRollup,
       defaultChallengeWindowSecs: params.defaultChallengeWindow,
@@ -113,6 +116,7 @@ export async function runMedVaultDemo() {
     epochKeyVerified: Boolean(epochKey.key.length === 32),
     sampleEnvelopePrefix: sealedEnvelope.text.slice(0, 42) + "...",
     regulatorOpenedTrialId: openedByRegulator.trialId,
+    ledgerSnapshot: ledger.exportSnapshot(),
     artifact,
     verification,
     testnetInfo,
@@ -120,11 +124,10 @@ export async function runMedVaultDemo() {
 }
 
 async function main(): Promise<void> {
+  const cfg = loadConfig();
   const result = await runMedVaultDemo();
-  const outDir = resolve(process.cwd(), "artifacts");
-  mkdirSync(outDir, { recursive: true });
-  const outPath = resolve(outDir, "latest-batch.json");
-  writeFileSync(outPath, JSON.stringify(result.artifact, null, 2), "utf-8");
+  mkdirSync(dirname(cfg.artifactPath), { recursive: true });
+  writeFileSync(cfg.artifactPath, JSON.stringify(result.artifact, null, 2), "utf-8");
 
   console.log("=== MedVault Rollup End-to-End Demo ===");
   console.log(`Rollup ID:            ${result.artifact.rollupId} (${result.artifact.chainId})`);
@@ -137,7 +140,7 @@ async function main(): Promise<void> {
   console.log(`Ciphertext Commit:    ${result.artifact.ciphertextCommitment}`);
   console.log(`ML-DSA-87 Verified:   ${result.verification.valid}`);
   console.log(`Testnet Status:       ${JSON.stringify(result.testnetInfo)}`);
-  console.log(`Saved batch artifact: ${outPath}`);
+  console.log(`Saved batch artifact: ${cfg.artifactPath}`);
 
   if (!result.verification.valid) {
     process.exit(1);

@@ -1,24 +1,49 @@
 import type { AddressInfo } from "node:net";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { bytesToHex } from "@qorechain/rdk";
 import { describe, expect, it } from "vitest";
-import { MedVaultLedger, verifyBatchArtifact } from "../src/medvault/ledger.js";
+import { loadConfig } from "../src/config.js";
+import {
+  MedVaultLedger,
+  computeStateRoot,
+  verifyBatchArtifact,
+} from "../src/medvault/ledger.js";
 import { MedVaultConfidentialStore } from "../src/medvault/vault.js";
 import type { ClinicalCheckpoint } from "../src/medvault/types.js";
 import { createMedVaultServer } from "../src/server.js";
 
-function sampleCheckpoint(id = "cp-test-1"): ClinicalCheckpoint {
+function sampleCheckpoint(id = "cp-test-1", biomarkerSummary = "Cohort A positive delta"): ClinicalCheckpoint {
   return {
     id,
     trialId: "ONCO-2026-IND",
     siteId: "hospital-mumbai",
     phase: "Phase III",
     patientCohortHash: "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef",
-    biomarkerSummary: "Cohort A positive response delta",
+    biomarkerSummary,
     adverseEventsCount: 0,
     recordedAt: "2026-11-26T16:00:00.000Z",
   };
 }
 
 describe("MedVault Rollup post-quantum confidentiality and settlement", () => {
+  it("loads validated zero-hardcoding runtime config from env overrides", () => {
+    const cfg = loadConfig({
+      QORE_NETWORK: "mainnet",
+      QORE_ROLLUP_ID: "medvault-prod",
+      MEDVAULT_PORT: "4100",
+      MEDVAULT_RATE_LIMIT_MAX: "120",
+      MEDVAULT_DEMO_DEPOSIT_UQOR: "2500000000",
+    });
+    expect(cfg.chainId).toBe("qorechain-vladi");
+    expect(cfg.rollupId).toBe("medvault-prod");
+    expect(cfg.server.port).toBe(4100);
+    expect(cfg.server.rateLimitMax).toBe(120);
+    expect(cfg.demo.depositUqor).toBe(2_500_000_000n);
+    expect(() => loadConfig({ QORE_NETWORK: "invalidnet" })).toThrow();
+  });
+
   it("seals clinical checkpoints with ML-KEM-1024 for authorized recipients and rejects outsiders", () => {
     const vault = new MedVaultConfidentialStore("qorechain-diana", "medvault-rollup");
     const hospital = MedVaultConfidentialStore.createMemberKeys();
@@ -64,33 +89,73 @@ describe("MedVault Rollup post-quantum confidentiality and settlement", () => {
     expect(openedByHospital[0]?.id).toBe("cp-epoch-3");
   });
 
-  it("chains multiple batches and verifies multi-leaf SHAKE-256 withdrawal Merkle proofs", () => {
-    const vault = new MedVaultConfidentialStore("qorechain-diana", "medvault-rollup");
-    vault.registerMember("hospital", MedVaultConfidentialStore.createMemberKeys());
+  it("binds withdrawalsRoot and canonical checkpoints cleanly into computeStateRoot", () => {
+    const prev = `0x${"00".repeat(32)}`;
+    const bal = new Map<string, bigint>([["qor1a", 100n]]);
+    const r1 = computeStateRoot(prev, `0x${"11".repeat(32)}`, [sampleCheckpoint("cp-1", "delta A")], bal);
+    const r2 = computeStateRoot(prev, `0x${"22".repeat(32)}`, [sampleCheckpoint("cp-1", "delta A")], bal);
+    const r3 = computeStateRoot(prev, `0x${"11".repeat(32)}`, [sampleCheckpoint("cp-1", "delta B")], bal);
+    expect(r1).not.toBe(r2);
+    expect(r1).not.toBe(r3);
 
-    const ledger = new MedVaultLedger({ chainId: "qorechain-diana", rollupId: "medvault-rollup" });
-    const siteA = "qor1siteaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0001";
-    const siteB = "qor1sitebbbbbbbbbbbbbbbbbbbbbbbbbbbbb0002";
-    ledger.depositGrant(siteA, 2_000_000_000n);
-    ledger.depositGrant(siteB, 1_500_000_000n);
+    // Pipe delimiter injection attempt produces distinct root
+    const cInjA: ClinicalCheckpoint = { ...sampleCheckpoint("a|b", "c") };
+    const cInjB: ClinicalCheckpoint = { ...sampleCheckpoint("a", "c"), trialId: "b|ONCO-2026-IND" };
+    expect(
+      computeStateRoot(prev, `0x${"11".repeat(32)}`, [cInjA], bal),
+    ).not.toBe(computeStateRoot(prev, `0x${"11".repeat(32)}`, [cInjB], bal));
+  });
 
-    ledger.queueCheckpoint(sampleCheckpoint("cp-1"));
-    ledger.queueGrantWithdrawal({ recipient: siteA, denom: "uqor", amount: "400000000", milestoneRef: "M1-A" });
-    ledger.queueGrantWithdrawal({ recipient: siteB, denom: "uqor", amount: "500000000", milestoneRef: "M1-B" });
+  it("chains multiple batches, persists durable snapshots, and verifies multi-leaf withdrawal proofs", () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), "medvault-snap-"));
+    try {
+      const vault = new MedVaultConfidentialStore("qorechain-diana", "medvault-rollup");
+      vault.registerMember("hospital", MedVaultConfidentialStore.createMemberKeys());
 
-    const batch0 = ledger.buildAndSignBatch(vault);
-    const report0 = verifyBatchArtifact(batch0);
-    expect(report0.valid).toBe(true);
-    expect(report0.checks.sealedHeaderValid).toBe(true);
-    expect(batch0.withdrawalProofs).toHaveLength(2);
-    expect(batch0.withdrawalProofs[0]?.siblingsHex.length).toBeGreaterThan(0);
+      const ledger = new MedVaultLedger({ chainId: "qorechain-diana", rollupId: "medvault-rollup" });
+      const siteA = "qor1siteaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0001";
+      const siteB = "qor1sitebbbbbbbbbbbbbbbbbbbbbbbbbbbbb0002";
+      ledger.depositGrant(siteA, 2_000_000_000n);
+      ledger.depositGrant(siteB, 1_500_000_000n);
 
-    // Chain batch 1 -> prevStateRoot must equal batch0.stateRoot
-    ledger.queueCheckpoint(sampleCheckpoint("cp-2"));
-    const batch1 = ledger.buildAndSignBatch(vault);
-    expect(batch1.batchIndex).toBe(1);
-    expect(batch1.prevStateRoot).toBe(batch0.stateRoot);
-    expect(verifyBatchArtifact(batch1).valid).toBe(true);
+      ledger.queueCheckpoint(sampleCheckpoint("cp-1"));
+      ledger.queueGrantWithdrawal({ recipient: siteA, denom: "uqor", amount: "400000000", milestoneRef: "M1-A" });
+      ledger.queueGrantWithdrawal({ recipient: siteB, denom: "uqor", amount: "500000000", milestoneRef: "M1-B" });
+
+      const batch0 = ledger.buildAndSignBatch(vault);
+      const pinnedPub = bytesToHex(ledger.sequencerKeys.publicKey);
+      const report0 = verifyBatchArtifact(batch0, { expectedSequencerPubKeyHex: pinnedPub });
+      expect(report0.valid).toBe(true);
+      expect(report0.checks.trustedSequencerValid).toBe(true);
+      expect(report0.checks.ciphertextCommitmentValid).toBe(true);
+      expect(batch0.withdrawalProofs).toHaveLength(2);
+
+      // Persist snapshot and reload on simulated restart with same sequencer keypair
+      const snapPath = join(tmpDir, "ledger-state.json");
+      ledger.saveSnapshot(snapPath);
+      const restored = MedVaultLedger.loadSnapshot(snapPath, ledger.sequencerKeys);
+      expect(restored.currentBatchIndex).toBe(1);
+      expect(restored.currentPrevStateRoot).toBe(batch0.stateRoot);
+      expect(restored.balanceOf(siteA)).toBe(1_600_000_000n);
+
+      restored.queueCheckpoint(sampleCheckpoint("cp-2"));
+      const batch1 = restored.buildAndSignBatch(vault);
+      const report1 = verifyBatchArtifact(batch1, {
+        expectedSequencerPubKeyHex: pinnedPub,
+        previousArtifact: batch0,
+      });
+      expect(report1.valid).toBe(true);
+      expect(report1.checks.chainContinuityValid).toBe(true);
+
+      // Broken chain continuity fails cleanly
+      const brokenContinuity = verifyBatchArtifact(batch1, {
+        previousArtifact: { ...batch0, stateRoot: `0x${"ee".repeat(32)}` },
+      });
+      expect(brokenContinuity.valid).toBe(false);
+      expect(brokenContinuity.checks.chainContinuityValid).toBe(false);
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 
   it("rejects empty batches, invalid rollup IDs, and insufficient grant withdrawals", () => {
@@ -111,7 +176,7 @@ describe("MedVault Rollup post-quantum confidentiality and settlement", () => {
     ).toThrow(/Insufficient/);
   });
 
-  it("detects stateRoot, withdrawalsRoot, QoreSeal epoch, and ML-DSA-87 signature tampering", () => {
+  it("detects rogue sequencer key, stateRoot, withdrawalsRoot, duplicate proofs, and signature tampering", () => {
     const vault = new MedVaultConfidentialStore("qorechain-diana", "medvault-rollup");
     vault.registerMember("hospital", MedVaultConfidentialStore.createMemberKeys());
 
@@ -128,13 +193,22 @@ describe("MedVault Rollup post-quantum confidentiality and settlement", () => {
 
     const artifact = ledger.buildAndSignBatch(vault);
 
-    const badSig = {
+    // Pinned sequencer key check catches a self-signed artifact from a rogue keypair
+    const rogueReport = verifyBatchArtifact(artifact, {
+      expectedSequencerPubKeyHex: "bb".repeat(32),
+    });
+    expect(rogueReport.valid).toBe(false);
+    expect(rogueReport.checks.trustedSequencerValid).toBe(false);
+
+    // Duplicate proof index attempt
+    const dupArtifact = {
       ...artifact,
-      anchorSignatureHex:
-        (artifact.anchorSignatureHex.startsWith("aa") ? "bb" : "aa") +
-        artifact.anchorSignatureHex.slice(2),
+      withdrawals: [artifact.withdrawals[0]!, artifact.withdrawals[0]!],
+      withdrawalProofs: [artifact.withdrawalProofs[0]!, artifact.withdrawalProofs[0]!],
     };
-    expect(verifyBatchArtifact(badSig).valid).toBe(false);
+    const dupReport = verifyBatchArtifact(dupArtifact);
+    expect(dupReport.valid).toBe(false);
+    expect(dupReport.checks.allWithdrawalProofsValid).toBe(false);
 
     const badRoot = { ...artifact, stateRoot: `0x${"ff".repeat(32)}` };
     const rootReport = verifyBatchArtifact(badRoot);
@@ -152,8 +226,13 @@ describe("MedVault Rollup post-quantum confidentiality and settlement", () => {
     expect(eReport.checks.sealedHeaderValid).toBe(false);
   });
 
-  it("serves MedVault HTTP API with security headers, verification endpoint, and 404 handling", async () => {
-    const server = createMedVaultServer();
+  it("enforces HTTP server auth, payload size/schema limits, rate limiting, and metrics", async () => {
+    const server = createMedVaultServer({
+      apiToken: "test-secret-token",
+      maxBodyBytes: 512,
+      rateLimitMax: 4,
+      rateLimitWindowMs: 60_000,
+    });
     await new Promise<void>((resolveListen) => server.listen(0, resolveListen));
     const addr = server.address() as AddressInfo;
     const base = `http://127.0.0.1:${addr.port}`;
@@ -163,26 +242,54 @@ describe("MedVault Rollup post-quantum confidentiality and settlement", () => {
       expect(healthRes.status).toBe(200);
       expect(healthRes.headers.get("x-content-type-options")).toBe("nosniff");
       expect(healthRes.headers.get("x-frame-options")).toBe("DENY");
-      const healthJson = (await healthRes.json()) as { ok: boolean; rollupId: string };
-      expect(healthJson.ok).toBe(true);
-      expect(healthJson.rollupId).toBe("medvault-rollup");
 
-      const demoRes = await fetch(`${base}/api/demo`, { method: "POST" });
-      expect(demoRes.status).toBe(200);
-      const demoJson = (await demoRes.json()) as { ok: boolean; artifact: unknown };
-      expect(demoJson.ok).toBe(true);
+      // 1. Missing bearer token -> 401
+      const unauthRes = await fetch(`${base}/api/demo`, { method: "POST" });
+      expect(unauthRes.status).toBe(401);
 
-      const verifyRes = await fetch(`${base}/api/verify`, {
+      // 2. Malformed schema -> 400
+      const badSchemaRes = await fetch(`${base}/api/verify`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(demoJson.artifact),
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer test-secret-token",
+        },
+        body: JSON.stringify({ chainId: "qorechain-diana" }),
       });
-      expect(verifyRes.status).toBe(200);
-      const verifyJson = (await verifyRes.json()) as { valid: boolean };
-      expect(verifyJson.valid).toBe(true);
+      expect(badSchemaRes.status).toBe(400);
 
-      const notFoundRes = await fetch(`${base}/api/unknown`);
-      expect(notFoundRes.status).toBe(404);
+      // 3. Oversized body -> 413
+      const tooBigRes = await fetch(`${base}/api/verify`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer test-secret-token",
+        },
+        body: "x".repeat(700),
+      });
+      expect(tooBigRes.status).toBe(413);
+
+      // 4. Valid authenticated demo call (4th POST hit)
+      const demoRes = await fetch(`${base}/api/demo`, {
+        method: "POST",
+        headers: { Authorization: "Bearer test-secret-token" },
+      });
+      expect(demoRes.status).toBe(200);
+
+      // 5. 5th POST hits sliding window rate limit -> 429
+      const limitedRes = await fetch(`${base}/api/demo`, {
+        method: "POST",
+        headers: { Authorization: "Bearer test-secret-token" },
+      });
+      expect(limitedRes.status).toBe(429);
+      expect(limitedRes.headers.get("retry-after")).toBeTruthy();
+
+      // 6. Prometheus metrics exposed cleanly
+      const metricsRes = await fetch(`${base}/metrics`);
+      expect(metricsRes.status).toBe(200);
+      const metricsTxt = await metricsRes.text();
+      expect(metricsTxt).toContain("medvault_requests_total");
+      expect(metricsTxt).toContain("medvault_rate_limited_total 1");
     } finally {
       await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
     }

@@ -16,6 +16,7 @@ import {
   type SealRecipient,
   type SealedBatch,
 } from "@qorechain/qoreseal";
+import { loadConfig } from "../config.js";
 import type { ClinicalCheckpoint } from "./types.js";
 
 const encoder = new TextEncoder();
@@ -48,17 +49,20 @@ export class MedVaultConfidentialStore {
   readonly epochManager: EpochKeyManager;
   private readonly codec: PrivateBatchCodec;
 
-  constructor(chainId = "qorechain-diana", rollupId = "medvault-rollup") {
-    assertNonEmpty(chainId, "chainId");
-    assertNonEmpty(rollupId, "rollupId");
-    this.chainId = chainId;
-    this.rollupId = rollupId;
+  constructor(chainId?: string, rollupId?: string) {
+    const cfg = loadConfig();
+    const resolvedChainId = chainId ?? cfg.chainId;
+    const resolvedRollupId = rollupId ?? cfg.rollupId;
+    assertNonEmpty(resolvedChainId, "chainId");
+    assertNonEmpty(resolvedRollupId, "rollupId");
+    this.chainId = resolvedChainId;
+    this.rollupId = resolvedRollupId;
     this.epochManager = new EpochKeyManager({
-      chainId,
-      purpose: `medvault-epoch:${rollupId}`,
+      chainId: resolvedChainId,
+      purpose: `medvault-epoch:${resolvedRollupId}`,
       mode: "hybrid",
     });
-    this.codec = new PrivateBatchCodec(rollupId, this.epochManager);
+    this.codec = new PrivateBatchCodec(resolvedRollupId, this.epochManager);
   }
 
   static createMemberKeys(): SealKeyPair {

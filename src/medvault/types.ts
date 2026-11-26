@@ -11,7 +11,7 @@ export interface ClinicalCheckpoint {
 
 export interface GrantWithdrawal {
   recipient: string;
-  denom: "uqor";
+  denom: string;
   amount: string;
   milestoneRef: string;
 }
@@ -46,14 +46,31 @@ export interface MedVaultBatchArtifact {
   createdAt: string;
 }
 
+export interface VerifyArtifactOptions {
+  expectedSequencerPubKeyHex?: string;
+  previousArtifact?: MedVaultBatchArtifact;
+}
+
 export interface BatchVerificationReport {
   valid: boolean;
   checks: {
     signatureValid: boolean;
     anchorSignBytesMatch: boolean;
+    ciphertextCommitmentValid: boolean;
     withdrawalsRootMatch: boolean;
     allWithdrawalProofsValid: boolean;
     sealedHeaderValid: boolean;
+    trustedSequencerValid: boolean;
+    chainContinuityValid: boolean;
   };
   errors: string[];
+}
+
+export interface LedgerSnapshot {
+  chainId: string;
+  rollupId: string;
+  batchIndex: number;
+  prevStateRoot: string;
+  balances: Record<string, string>;
+  savedAt: string;
 }

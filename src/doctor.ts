@@ -1,16 +1,17 @@
-import "dotenv/config";
 import { checkPreflight, signerFromEnv } from "@qorechain/rdk";
 import { getClient } from "./client.js";
+import { loadConfig } from "./config.js";
 import { buildConfig } from "../rollup.config.js";
 
 async function main(): Promise<void> {
-  const client = getClient();
+  const cfg = loadConfig();
+  const client = getClient(cfg);
   const signer = await signerFromEnv();
   const signerAddress = signer ? (await signer.getAccounts())[0]?.address : undefined;
   const result = await checkPreflight(client, {
     config: buildConfig().get(),
     signerAddress,
-    expectedNetwork: (process.env.QORE_NETWORK as "testnet" | "mainnet") || "testnet",
+    expectedNetwork: cfg.network,
   });
   for (const c of result.checks)
     console.log(

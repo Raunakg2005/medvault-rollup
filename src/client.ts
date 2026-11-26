@@ -1,18 +1,22 @@
-import "dotenv/config";
 import { createRdkClient, type CreateRdkClientOptions } from "@qorechain/rdk";
+import { loadConfig, type MedVaultConfig } from "./config.js";
 
-/** Build an RdkClient from the QORE_* environment variables. */
-export function getClient() {
-  const network = (process.env.QORE_NETWORK as "testnet" | "mainnet") || "testnet";
-  const endpoints: CreateRdkClientOptions["endpoints"] = {};
-  if (process.env.QORE_REST_URL) endpoints.rest = process.env.QORE_REST_URL;
-  if (process.env.QORE_RPC_URL) endpoints.rpc = process.env.QORE_RPC_URL;
-  if (process.env.QORE_EVM_RPC_URL) endpoints.evmRpc = process.env.QORE_EVM_RPC_URL;
-  return createRdkClient({ network, endpoints });
+/** Return validated runtime configuration from environment variables. */
+export function getConfig(): MedVaultConfig {
+  return loadConfig();
 }
 
-/** The rollup id for this project (override with QORE_ROLLUP_ID). */
-export const ROLLUP_ID = process.env.QORE_ROLLUP_ID ?? "medvault-rollup";
+/** Build an RdkClient from validated environment configuration. */
+export function getClient(cfg: MedVaultConfig = loadConfig()) {
+  const endpoints: CreateRdkClientOptions["endpoints"] = {};
+  if (cfg.restUrl) endpoints.rest = cfg.restUrl;
+  if (cfg.rpcUrl) endpoints.rpc = cfg.rpcUrl;
+  if (cfg.evmRpcUrl) endpoints.evmRpc = cfg.evmRpcUrl;
+  return createRdkClient({ network: cfg.network, endpoints });
+}
 
-/** Gas price for fee estimation. */
-export const GAS_PRICE = process.env.QORE_GAS_PRICE ?? "0.15uqor";
+/** Configured rollup ID (from QORE_ROLLUP_ID). */
+export const ROLLUP_ID = loadConfig().rollupId;
+
+/** Configured gas price (from QORE_GAS_PRICE). */
+export const GAS_PRICE = loadConfig().gasPrice;

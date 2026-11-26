@@ -19,7 +19,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.25"
+          go-version: "1.26.1"
           cache-dependency-path: watchtower-go/go.sum
 
       - name: Install Node dependencies
@@ -33,6 +33,9 @@ jobs:
 
       - name: Generate batch artifact via end-to-end demo
         run: npm run demo
+
+      - name: Verify QoreScan DORA CBOM report
+        run: npx qorescan report --framework dora --cbom cbom.json >/dev/null
 
       - name: Go vet & cross-language watchtower tests
         working-directory: watchtower-go
