@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MedVault Rollup — Interactive Live Demo (QoreChain Protocol Builders)</title>
+  <style>
+    :root {
+      --bg: #080d18;
+      --card: #0f172a;
+      --subcard: #060a12;
+      --border: #1e293b;
+      --text: #f1f5f9;
+      --muted: #cbd5e1;
+      --green: #34d399;
+      --green-solid: #10b981;
+      --blue: #38bdf8;
+      --amber: #fbbf24;
+      --red: #f87171;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 28px 20px 48px;
+      line-height: 1.55;
+    }
+    .skip-link {
+      position: absolute;
+      left: -9999px;
+      top: 0;
+      background: var(--green-solid);
+      color: #080d18;
+      padding: 10px 16px;
+      font-weight: 700;
+      border-radius: 8px;
+      z-index: 100;
+    }
+    .skip-link:focus { left: 16px; top: 16px; }
+    .wrap { max-width: 1120px; margin: 0 auto; }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      flex-wrap: wrap;
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    .badge {
+      display: inline-block;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: rgba(16, 185, 129, 0.16);
+      color: var(--green);
+      border: 1px solid rgba(52, 211, 153, 0.45);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.6px;
+    }
+    h1 { margin: 8px 0 4px; font-size: 30px; color: #fff; }
+    h2 { margin: 0 0 12px; font-size: 14px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.8px; }
+    .sub { color: var(--muted); font-size: 14.5px; margin: 0; }
+    .links { display: flex; gap: 10px; flex-wrap: wrap; }
+    a.nav-btn, button {
+      background: #1e293b;
+      color: var(--text);
+      border: 1px solid #475569;
+      border-radius: 10px;
+      padding: 9px 15px;
+      font-weight: 600;
+      font-size: 13.5px;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    button.primary {
+      background: var(--green-solid);
+      color: #080d18;
+      border-color: transparent;
+      font-weight: 700;
+    }
+    button.attack {
+      background: rgba(248, 113, 113, 0.12);
+      color: #fecaca;
+      border-color: rgba(248, 113, 113, 0.55);
+    }
+    button.active {
+      outline: 2px solid var(--blue);
+      outline-offset: 1px;
+    }
+    button:focus-visible, a:focus-visible {
+      outline: 3px solid var(--blue);
+      outline-offset: 2px;
+    }
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+      gap: 16px;
+      margin-bottom: 18px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px;
+    }
+    .lbl { font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.7px; }
+    .val { font-size: 20px; font-weight: 700; margin-top: 6px; color: #fff; word-break: break-word; }
+    .val.ok { color: var(--green); }
+    .val.bad { color: var(--red); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; color: #7dd3fc; }
+    .btn-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+    pre {
+      background: var(--subcard);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      overflow-x: auto;
+      font-size: 12.5px;
+      color: #bae6fd;
+      line-height: 1.5;
+      margin: 0;
+    }
+    ul.clean { margin: 0; padding-left: 18px; color: var(--muted); font-size: 14px; }
+    ul.clean li { margin-bottom: 6px; }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  <div class="wrap">
+    <header>
+      <div>
+        <span class="badge">QORECHAIN TESTNET (qorechain-diana) • PROTOCOL BUILDERS</span>
+        <h1>MedVault Rollup — Live Demo</h1>
+        <p class="sub">Post-Quantum Clinical Trial &amp; Medical Audit Rollup (TypeScript Sequencer + Independent Go Watchtower)</p>
+      </div>
+      <nav class="links" aria-label="Project links">
+        <a class="nav-btn" href="https://github.com/Raunakg2005/medvault-rollup" target="_blank" rel="noopener">GitHub Repo</a>
+        <a class="nav-btn" href="https://github.com/Raunakg2005/medvault-rollup/blob/main/THREAT_MODEL.md" target="_blank" rel="noopener">Threat Model</a>
+        <a class="nav-btn" href="https://github.com/Raunakg2005/medvault-rollup/blob/main/AI_USAGE.md" target="_blank" rel="noopener">AI Usage</a>
+        <a class="nav-btn" href="https://github.com/Raunakg2005/medvault-rollup/blob/main/cbom.json" target="_blank" rel="noopener">QoreScan CBOM</a>
+      </nav>
+    </header>
+
+    <main id="main-content">
+      <section class="grid-4" aria-label="On-chain and batch metrics" aria-live="polite">
+        <div class="card">
+          <div class="lbl">Testnet Operator (PQC Registered)</div>
+          <div class="val mono" style="font-size:13px; margin-top:8px;">qor1uqh0p0huusrl9jpcmkcgs3m46h3f0za7yr298p</div>
+        </div>
+        <div class="card">
+          <div class="lbl">Rollup ID &amp; Chain</div>
+          <div class="val">medvault-rollup</div>
+          <div class="mono" style="margin-top:4px;">qorechain-diana • Epoch #5</div>
+        </div>
+        <div class="card">
+          <div class="lbl">Go Watchtower Verdict</div>
+          <div class="val ok" id="verdictBox">VERIFIED</div>
+          <div class="mono" id="verdictSub" style="margin-top:4px;">All 5 cryptographic checks pass</div>
+        </div>
+        <div class="card">
+          <div class="lbl">Milestone Grant Withdrawal</div>
+          <div class="val">500.00 QOR</div>
+          <div class="mono" style="margin-top:4px;">SHAKE-256 v2 Merkle Proof</div>
+        </div>
+      </section>
+
+      <section class="card" style="margin-bottom:18px;" role="region" aria-labelledby="sim-heading">
+        <h2 id="sim-heading">Interactive Go Watchtower &amp; Fraud Detection Simulator</h2>
+        <div class="btn-bar">
+          <button type="button" class="primary active" id="btn-valid" onclick="runScenario('valid', this)">1. Valid Settled Batch (VERIFIED)</button>
+          <button type="button" class="attack" onclick="runScenario('stateRoot', this)">2. Attack: Tamper stateRoot</button>
+          <button type="button" class="attack" onclick="runScenario('signature', this)">3. Attack: Forge ML-DSA-87 Sig</button>
+          <button type="button" class="attack" onclick="runScenario('blob', this)">4. Attack: Mutate QoreSeal Blob</button>
+          <button type="button" class="attack" onclick="runScenario('withdrawal', this)">5. Attack: Inflate Withdrawal</button>
+          <button type="button" class="attack" onclick="runScenario('epoch', this)">6. Attack: Revoked Epoch Mismatch</button>
+        </div>
+        <pre id="simOutput" aria-live="polite"></pre>
+      </section>
+
+      <section class="grid-2" aria-label="Cryptographic details">
+        <div class="card">
+          <h2>ML-KEM-1024 QoreSeal &amp; Consortium Access</h2>
+          <ul class="clean">
+            <li><strong>Active Members (Epoch #5):</strong> <code>hospital-mumbai</code>, <code>regulator-cdsco</code></li>
+            <li><strong>Revoked Site:</strong> <code>trial-site-temp</code> (removed prior to Batch #0 — cannot decrypt post-revocation clinical checkpoints)</li>
+            <li><strong>Encryption Mode:</strong> Hybrid <code>ML-KEM-1024 + X25519</code> + <code>AES-256-GCM</code></li>
+            <li><strong>SHA3-256 Ciphertext Commitment:</strong><br /><span class="mono">2967fad5fb5c297e1eec84202059c9819d6202aa683bdf8e5c1e82d750b0830e</span></li>
+          </ul>
+        </div>
+        <div class="card">
+          <h2>Verified Batch #0 Commitments &amp; Testnet Snapshot</h2>
+          <ul class="clean">
+            <li><strong>State Root:</strong> <span class="mono">0xb6241c787450b073e598fa75eab33537139f74a5dfc775887b7c3213cf5f0571</span></li>
+            <li><strong>Withdrawals Root (v2):</strong> <span class="mono">0xa368b8913a4df6a22e708281f30a5a21a0831f140799cc1522f10d9f4d2251a0</span></li>
+            <li><strong>Testnet Block Observed:</strong> <code>10,798,742</code> (<code>qorechain-diana</code>)</li>
+            <li><strong>Tests Passing:</strong> <code>6/6</code> Vitest + <code>7/7</code> Go Watchtower tests</li>
+          </ul>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    const REAL_BATCH_SUMMARY = {
+      chainId: "qorechain-diana",
+      rollupId: "medvault-rollup",
+      batchIndex: 0,
+      txCount: 4,
+      epoch: "5",
+      stateRoot: "0xb6241c787450b073e598fa75eab33537139f74a5dfc775887b7c3213cf5f0571",
+      withdrawalsRoot: "0xa368b8913a4df6a22e708281f30a5a21a0831f140799cc1522f10d9f4d2251a0",
+      ciphertextCommitment: "2967fad5fb5c297e1eec84202059c9819d6202aa683bdf8e5c1e82d750b0830e",
+      plaintextCommitment: "46d7ff1370b55ccaf6e25abe0190f3858588ae827769a174e858903c47e27b7d",
+      withdrawals: [
+        {
+          recipient: "qor1hospitalmumbai000000000000000000000demo",
+          denom: "uqor",
+          amount: "500000000",
+          milestoneRef: "ONCO-2026-IND:PHASE-III-INTERIM"
+        }
+      ],
+      createdAt: "2026-11-26T16:36:50.349Z"
+    };
+
+    const SCENARIOS = {
+      valid: {
+        verdict: "VERIFIED",
+        sub: "All 5 cross-language checks pass",
+        report: {
+          verdict: "VERIFIED",
+          chainId: "qorechain-diana",
+          rollupId: "medvault-rollup",
+          batchIndex: 0,
+          batchHeaderEpoch: 5,
+          batchContext: "medvault-rollup",
+          sealedHeaderValid: true,
+          mldsa87Valid: true,
+          anchorBytesValid: true,
+          ciphertextCommitmentValid: true,
+          withdrawalsTreeValid: true,
+          errors: [],
+          batchArtifact: REAL_BATCH_SUMMARY
+        }
+      },
+      stateRoot: {
+        verdict: "FRAUD_ALERT",
+        sub: "AnchorSignBytesV2 & ML-DSA-87 rejected",
+        report: {
+          verdict: "FRAUD_ALERT",
+          simulatedAttack: "Sequencer replaced stateRoot with 0xffff...ffff without valid anchor signature",
+          sealedHeaderValid: true,
+          mldsa87Valid: false,
+          anchorBytesValid: false,
+          ciphertextCommitmentValid: true,
+          withdrawalsTreeValid: true,
+          errors: [
+            "AnchorSignBytesV2 mismatch",
+            "ML-DSA-87 signature verification failed"
+          ]
+        }
+      },
+      signature: {
+        verdict: "FRAUD_ALERT",
+        sub: "Strict ML-DSA-87 signature check failed",
+        report: {
+          verdict: "FRAUD_ALERT",
+          simulatedAttack: "Classical attacker forged or flipped bytes in anchorSignatureHex",
+          sealedHeaderValid: true,
+          mldsa87Valid: false,
+          anchorBytesValid: true,
+          ciphertextCommitmentValid: true,
+          withdrawalsTreeValid: true,
+          errors: ["ML-DSA-87 signature verification failed"]
+        }
+      },
+      blob: {
+        verdict: "FRAUD_ALERT",
+        sub: "SHA3-256 QoreSeal blob commitment failed",
+        report: {
+          verdict: "FRAUD_ALERT",
+          simulatedAttack: "Corrupted ciphertext byte inside sealedBlobBase64",
+          sealedHeaderValid: true,
+          mldsa87Valid: true,
+          anchorBytesValid: true,
+          ciphertextCommitmentValid: false,
+          withdrawalsTreeValid: true,
+          errors: ["SHA3-256 ciphertextCommitment mismatch against sealed blob"]
+        }
+      },
+      withdrawal: {
+        verdict: "FRAUD_ALERT",
+        sub: "SHAKE-256 v2 Merkle proof rejected",
+        report: {
+          verdict: "FRAUD_ALERT",
+          simulatedAttack: "Inflated milestone grant payout from 500 QOR to 999 QOR",
+          sealedHeaderValid: true,
+          mldsa87Valid: true,
+          anchorBytesValid: true,
+          ciphertextCommitmentValid: true,
+          withdrawalsTreeValid: false,
+          errors: [
+            "withdrawalsRoot mismatch",
+            "withdrawal proof #0 failed"
+          ]
+        }
+      },
+      epoch: {
+        verdict: "FRAUD_ALERT",
+        sub: "QoreSeal batch epoch mismatch detected",
+        report: {
+          verdict: "FRAUD_ALERT",
+          simulatedAttack: "Attempted epoch replay against revoked trial-site-temp key",
+          sealedHeaderValid: false,
+          mldsa87Valid: true,
+          anchorBytesValid: true,
+          ciphertextCommitmentValid: true,
+          withdrawalsTreeValid: true,
+          errors: ["QoreSeal batch epoch mismatch"]
+        }
+      }
+    };
+
+    function runScenario(key, btn) {
+      document.querySelectorAll('.btn-bar button').forEach((b) => b.classList.remove('active'));
+      if (btn) btn.classList.add('active');
+      const s = SCENARIOS[key];
+      const box = document.getElementById('verdictBox');
+      box.textContent = s.verdict;
+      box.className = 'val ' + (s.verdict === 'VERIFIED' ? 'ok' : 'bad');
+      document.getElementById('verdictSub').textContent = s.sub;
+      document.getElementById('simOutput').textContent = JSON.stringify(s.report, null, 2);
+    }
+
+    runScenario('valid', document.getElementById('btn-valid'));
+  </script>
+</body>
+</html>
